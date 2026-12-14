@@ -135,11 +135,6 @@ pub const ArchVm = struct {
         try Self.setup_memory(mem, &mem_layout, alloc);
         try Self.setup_pagetables(mem);
 
-        // Map regions into kvm
-        for (mem.get_regions()) |reg| {
-            try vm.set_user_memory_region(reg.gpa, reg.slot, reg.raw);
-        }
-
         return .{
             .vm = vm,
             .memory = mem,
@@ -255,6 +250,11 @@ pub const ArchVm = struct {
             user_cmdline
         else
             DEFAULT_CMD_LINE});
+
+        // Map regions into kvm
+        for (self.memory.get_regions()) |reg| {
+            try self.vm.set_user_memory_region(reg.gpa, reg.slot, reg.raw);
+        }
 
         if (self.device_bus.io_bus.pci_bus_obj == null) {
             const old_line = cmd_line;

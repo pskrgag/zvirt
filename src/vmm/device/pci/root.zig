@@ -7,6 +7,7 @@ const RestoreParams = @import("../virtio/root.zig").RestoreParams;
 const arch = @import("../../arch/root.zig");
 const DeviceConfig = @import("../../root.zig").DeviceConfig;
 pub const Bar = @import("bar.zig").Bar;
+pub const BarMemory = @import("bar.zig").BarMemory;
 pub const BarAllocator = @import("bar.zig").BarAllocator;
 const MmioDevice = @import("../root.zig").MmioDevice;
 const PciConfigSpace = @import("config.zig").PciConfigSpace;
@@ -87,19 +88,19 @@ pub const PciDeviceCore = struct {
 
         if (state.msix) |*saved| {
             self.msix = try msix.Msix.from_snapshot(saved, self, alloc);
-            try self.restore_bar(state, self.msix.?.bar, self.msix.?.mmio_device());
+            try self.restore_bar(state, self.msix.?.bar, .{ .Mmio = self.msix.?.mmio_device() });
         }
 
         return self;
     }
 
-    pub fn restore_bar(self: *Self, state: *const State, index: u8, handler: MmioDevice) !void {
+    pub fn restore_bar(self: *Self, state: *const State, index: u8, memory: BarMemory) !void {
         if (index >= self.active_bars or self.bars[index] != null) {
             return error.InvalidSnapshot;
         }
 
         const bar = state.bars[index] orelse return error.InvalidSnapshot;
-        self.bars[index] = Bar.from_snapshot(&bar, handler);
+        self.bars[index] = Bar.from_snapshot(&bar, memory);
     }
 
     pub fn new_device(
@@ -150,8 +151,8 @@ pub const PciDeviceCore = struct {
     }
 
     // Thread unsafe
-    pub fn init_msix(self: *Self, irqs: usize, alloc: std.mem.Allocator) !void {
-        self.msix = try msix.Msix.new(self, irqs, alloc);
+    pub fn init_msix(self: *Self, vm: *Vm, irqs: usize, alloc: std.mem.Allocator) !void {
+        self.msix = try msix.Msix.new(self, vm, irqs, alloc);
     }
 
     pub fn signal_vector(self: *Self, vector: usize, io: std.Io) !void {
@@ -159,14 +160,29 @@ pub const PciDeviceCore = struct {
     }
 
     // Thread unsafe
-    pub fn allocate_bar(self: *Self, size: usize, handler: MmioDevice) !u8 {
+    pub fn allocate_bar(
+        self: *Self,
+        vm: *Vm,
+        size: usize,
+        memory: BarMemory,
+        alloc: std.mem.Allocator,
+    ) !u8 {
         if (self.active_bars == self.bars.len)
             return error.NoMoreBars;
 
         const aligned_size = try std.math.ceilPowerOfTwo(usize, size);
         const bar_idx = self.active_bars;
-        const bar = try self.bus.allocator.allocate(aligned_size, handler);
-        try self.config.set_bar(@truncate(bar_idx), bar.value());
+        const bar = try self.bus.allocator.allocate(aligned_size, memory);
+
+        self.config.set_bar(
+            @truncate(bar_idx),
+            bar.value(),
+        ) catch @panic("Too many bars per device");
+
+        switch (memory) {
+            .Ram => |mem| try vm.archvm.memory.add(bar.base, mem, true, alloc),
+            .Mmio => {},
+        }
 
         std.debug.assert(self.bars[bar_idx] == null);
         self.bars[bar_idx] = bar;
@@ -211,15 +227,16 @@ pub const PciDeviceCore = struct {
 
     // Thread unsafe
     pub fn bar_mmio(self: *Self, idx: usize) ?BarMmio {
-        if (self.bars[idx]) |bar| {
-            return .{
+        const bar = self.bars[idx] orelse return null;
+
+        return switch (bar.memory) {
+            .Ram => null,
+            .Mmio => |d| .{
                 .base = bar.base,
                 .size = bar.size,
-                .dev = bar.handler,
-            };
-        } else {
-            return null;
-        }
+                .dev = d,
+            },
+        };
     }
 
     pub fn deinit(self: *Self, alloc: std.mem.Allocator) void {

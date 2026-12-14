@@ -7,6 +7,7 @@ const Device = @import("root.zig").Device;
 const LatencyStat = @import("../stat/root.zig").LatencyStat;
 const Vm = @import("../root.zig").Vm;
 const log = std.log.scoped(.gpu);
+const mmap = @import("test_utils").mmap;
 
 const StopFlag = std.atomic.Value(bool);
 
@@ -34,9 +35,8 @@ pub const ZGpu = struct {
     window: *sdl.SDL_Window,
     texture: *sdl.SDL_Texture,
     renderer: *sdl.SDL_Renderer,
-    fb: []u32,
+    fb: []align(4096) u8,
     thread: std.Thread,
-    lock: std.Io.Mutex,
     stop: StopFlag,
 
     const Self = @This();
@@ -61,11 +61,11 @@ pub const ZGpu = struct {
         );
         errdefer self.pci.deinit(alloc);
 
-        _ = try self.pci.allocate_bar(@sizeOf(Bar0), .{
+        _ = try self.pci.allocate_bar(vm, @sizeOf(Bar0), .{ .Mmio = .{
             .context = self,
             .read_fn = read_bar0,
             .write_fn = write_bar0,
-        });
+        } }, alloc);
 
         self.bar0 = .{
             .width = WIDTH,
@@ -74,18 +74,19 @@ pub const ZGpu = struct {
             .fb_size = WIDTH * HEIGTH * 4,
         };
 
-        _ = try self.pci.allocate_bar(self.bar0.fb_size, .{
-            .context = self,
-            .read_fn = read_bar1,
-            .write_fn = write_bar1,
-        });
+        self.fb = try mmap.mmap(
+            null,
+            try std.math.ceilPowerOfTwo(usize, self.bar0.fb_size),
+            .{ .READ = true, .WRITE = true },
+            .{ .TYPE = .PRIVATE, .ANONYMOUS = true },
+            -1,
+            0,
+        );
+        errdefer mmap.munmap(self.fb);
 
-        self.fb = try alloc.alloc(u32, WIDTH * HEIGTH);
-        errdefer alloc.free(self.fb);
+        _ = try self.pci.allocate_bar(vm, self.bar0.fb_size, .{ .Ram = self.fb }, alloc);
 
-        @memset(self.fb, 0x00FF0000);
         self.stop = .init(false);
-        self.lock = .init;
 
         // NOTE: SDL allocates per-thread rendering context, so we have to initialize everything on
         // a thread that will draw.
@@ -159,48 +160,13 @@ pub const ZGpu = struct {
             var event: sdl.SDL_Event = undefined;
             while (sdl.SDL_PollEvent(&event) != 0) {}
 
-            {
-                try self.lock.lock(io);
-                defer self.lock.unlock(io);
-
-                _ = sdl.SDL_UpdateTexture(self.texture, null, self.fb.ptr, WIDTH * 4);
-                _ = sdl.SDL_RenderClear(self.renderer);
-                _ = sdl.SDL_RenderCopy(self.renderer, self.texture, null, null);
-                sdl.SDL_RenderPresent(self.renderer);
-            }
+            _ = sdl.SDL_UpdateTexture(self.texture, null, self.fb.ptr, WIDTH * 4);
+            _ = sdl.SDL_RenderClear(self.renderer);
+            _ = sdl.SDL_RenderCopy(self.renderer, self.texture, null, null);
+            sdl.SDL_RenderPresent(self.renderer);
 
             try io.sleep(.fromMilliseconds(1000 / FREQUENCY), .awake);
         }
-    }
-
-    fn read_bar1(s: *anyopaque, offset: usize, data: []u8, io: std.Io) anyerror!void {
-        const self: *Self = @ptrCast(@alignCast(s));
-        const fb = std.mem.sliceAsBytes(self.fb);
-        const can_copy = @min(fb.len -| offset, data.len);
-
-        {
-            try self.lock.lock(io);
-            defer self.lock.unlock(io);
-
-            @memcpy(data[0..can_copy], fb[offset..][0..can_copy]);
-        }
-
-        if (can_copy != data.len)
-            @memset(data[can_copy..], 0);
-    }
-
-    fn write_bar1(s: *anyopaque, offset: usize, data: []const u8, io: std.Io) anyerror!void {
-        const self: *Self = @ptrCast(@alignCast(s));
-        const fb = std.mem.sliceAsBytes(self.fb);
-        const can_copy = @min(fb.len -| offset, data.len);
-
-        if (can_copy == 0)
-            return;
-
-        try self.lock.lock(io);
-        defer self.lock.unlock(io);
-
-        @memcpy(fb[offset..][0..can_copy], data[0..can_copy]);
     }
 
     fn read_bar0(s: *anyopaque, offset: usize, data: []u8, _: std.Io) anyerror!void {
@@ -227,7 +193,8 @@ pub const ZGpu = struct {
 
         self.pci.deinit(alloc);
 
-        alloc.free(self.fb);
+        // Will be handled by guest memory
+        // mmap.munmap(self.fb);
         alloc.destroy(self);
     }
 

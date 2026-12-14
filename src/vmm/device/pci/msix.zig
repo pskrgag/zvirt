@@ -87,18 +87,18 @@ pub const Msix = struct {
         return .{ .context = self, .read_fn = mmio_read, .write_fn = mmio_write };
     }
 
-    pub fn new(pci: *PciDeviceCore, max_irqs: usize, alloc: std.mem.Allocator) !*Self {
+    pub fn new(pci: *PciDeviceCore, vm: *Vm, max_irqs: usize, alloc: std.mem.Allocator) !*Self {
         const self = try alloc.create(Self);
         errdefer alloc.destroy(self);
 
         if (max_irqs > MAX_IRQS)
             return error.InvalidNumberOfIrqs;
 
-        const bar: u8 = try pci.allocate_bar(4096, .{
+        const bar: u8 = try pci.allocate_bar(vm, 4096, .{ .Mmio = .{
             .context = self,
             .read_fn = mmio_read,
             .write_fn = mmio_write,
-        });
+        } }, alloc);
 
         const table_size = max_irqs * @sizeOf(TableEntry);
 

@@ -98,11 +98,11 @@ fn VirtioPci(comptime Device: type) type {
             const pci = try PciDeviceCore.from_snapshot(&state.pci, bus, vm, alloc);
             errdefer pci.deinit(alloc);
 
-            try pci.restore_bar(&state.pci, state.bar, .{
+            try pci.restore_bar(&state.pci, state.bar, .{ .Mmio = .{
                 .context = self,
                 .read_fn = mmio_read,
                 .write_fn = mmio_write,
-            });
+            } });
 
             self.* = .{
                 .device = device,
@@ -138,13 +138,13 @@ fn VirtioPci(comptime Device: type) type {
             );
             errdefer pci.deinit(alloc);
 
-            try pci.init_msix(device.max_queues() + 1, alloc);
+            try pci.init_msix(vm, device.max_queues() + 1, alloc);
 
-            const bar: u8 = try pci.allocate_bar(4096, .{
+            const bar: u8 = try pci.allocate_bar(vm, 4096, .{ .Mmio = .{
                 .context = self,
                 .read_fn = mmio_read,
                 .write_fn = mmio_write,
-            });
+            } }, alloc);
 
             // Generic cap
             const gen_cap = c.virtio_pci_cap{

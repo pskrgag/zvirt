@@ -3,10 +3,15 @@
 const std = @import("std");
 const MmioDevice = @import("../root.zig").MmioDevice;
 
+pub const BarMemory = union(enum) {
+    Ram: []u8,
+    Mmio: MmioDevice,
+};
+
 pub const Bar = struct {
     base: u64,
     size: usize,
-    handler: MmioDevice,
+    memory: BarMemory,
 
     const Self = @This();
 
@@ -19,8 +24,8 @@ pub const Bar = struct {
         return .{ .base = self.base, .size = self.size };
     }
 
-    pub fn from_snapshot(state: *const State, handler: MmioDevice) Self {
-        return .{ .base = state.base, .size = state.size, .handler = handler };
+    pub fn from_snapshot(state: *const State, memory: BarMemory) Self {
+        return .{ .base = state.base, .size = state.size, .memory = memory };
     }
 
     pub fn value(self: *const Self) u32 {
@@ -59,7 +64,7 @@ pub const BarAllocator = struct {
         return .{ .offset = self.offset, .size = self.size, .base = self.base };
     }
 
-    pub fn allocate(self: *Self, size: usize, handler: MmioDevice) !Bar {
+    pub fn allocate(self: *Self, size: usize, memory: BarMemory) !Bar {
         const current_end = self.base + self.offset;
         const aligned_start = std.mem.alignForward(u64, current_end, size);
 
@@ -74,7 +79,7 @@ pub const BarAllocator = struct {
         return .{
             .base = aligned_start,
             .size = size,
-            .handler = handler,
+            .memory = memory,
         };
     }
 };
