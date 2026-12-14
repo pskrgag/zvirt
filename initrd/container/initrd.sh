@@ -11,7 +11,7 @@ apk --root "$ROOT" \
     --keys-dir /etc/apk/keys \
     --repositories-file /etc/apk/repositories \
     --no-cache \
-    add busybox musl pciutils
+    add busybox musl pciutils strace
 
 mkdir -p "$ROOT"/dev "$ROOT"/proc "$ROOT"/sys "$ROOT"/tmp
 

@@ -33,6 +33,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }).createModule();
+    const sdl = b.addTranslateC(.{
+        .root_source_file = b.path("src/sdl.h"),
+        .target = target,
+        .optimize = optimize,
+    }).createModule();
 
     const utils = b.addModule("utils", .{
         .root_source_file = b.path("src/utils/root.zig"),
@@ -68,9 +73,11 @@ pub fn build(b: *std.Build) void {
             .{ .name = "kvm", .module = kvm },
             .{ .name = "utils", .module = utils },
             .{ .name = "test_utils", .module = test_utils },
+            .{ .name = "sdl", .module = sdl },
         },
         .optimize = optimize,
     });
+    vmm.linkSystemLibrary("SDL2", .{});
 
     const mod = b.addModule("zvirt", .{
         .root_source_file = b.path("src/root.zig"),

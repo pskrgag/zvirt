@@ -60,19 +60,21 @@ pub const BarAllocator = struct {
     }
 
     pub fn allocate(self: *Self, size: usize, handler: MmioDevice) !Bar {
-        if (self.offset + size > self.size)
-            return error.NoMemory;
+        const current_end = self.base + self.offset;
+        const aligned_start = std.mem.alignForward(u64, current_end, size);
 
         if (!std.math.isPowerOfTwo(size))
             return error.InvalidSize;
 
-        const res = Bar{
-            .base = self.base + self.offset,
+        if (aligned_start + size > self.base + self.size)
+            return error.NoMemory;
+
+        self.offset = aligned_start + size - self.base;
+
+        return .{
+            .base = aligned_start,
             .size = size,
             .handler = handler,
         };
-
-        self.offset += size;
-        return res;
     }
 };

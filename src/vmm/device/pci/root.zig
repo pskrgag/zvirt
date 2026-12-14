@@ -15,6 +15,7 @@ const msix = @import("msix.zig");
 const Vm = @import("../../root.zig").Vm;
 const MemorySlot = @import("../../arch/root.zig").layout.MemorySlot;
 const SerializableList = @import("../../snapshot/vector.zig").SerializableList;
+const ZGpu = @import("../zgpu.zig").ZGpu;
 
 pub const PciBridge = @import("bridge.zig").PciBridge;
 const MAX_DEVICES = 32;
@@ -158,12 +159,13 @@ pub const PciDeviceCore = struct {
     }
 
     // Thread unsafe
-    pub fn allocate_bar(self: *Self, handler: MmioDevice) !u8 {
+    pub fn allocate_bar(self: *Self, size: usize, handler: MmioDevice) !u8 {
         if (self.active_bars == self.bars.len)
             return error.NoMoreBars;
 
+        const aligned_size = try std.math.ceilPowerOfTwo(usize, size);
         const bar_idx = self.active_bars;
-        const bar = try self.bus.allocator.allocate(4096, handler);
+        const bar = try self.bus.allocator.allocate(aligned_size, handler);
         try self.config.set_bar(@truncate(bar_idx), bar.value());
 
         std.debug.assert(self.bars[bar_idx] == null);
@@ -231,6 +233,7 @@ pub const PciDeviceCore = struct {
 pub const PciDevice = union(enum) {
     Brigde: PciBridge,
     Virtio: VirtioPciDevice,
+    Zgpu: *ZGpu,
 
     const Self = @This();
 
@@ -266,6 +269,7 @@ pub const PciDevice = union(enum) {
         return switch (self.*) {
             .Brigde => |b| .{ .Brigde = b.snapshot() },
             .Virtio => |v| .{ .Virtio = try v.snapshot() },
+            else => @panic("todo"),
         };
     }
 
@@ -273,6 +277,7 @@ pub const PciDevice = union(enum) {
         switch (self.*) {
             .Brigde => {},
             .Virtio => |*dev| try dev.register_events(vm, id),
+            .Zgpu => {},
         }
     }
 
@@ -280,6 +285,7 @@ pub const PciDevice = union(enum) {
         switch (self.*) {
             .Brigde => return error.UnknownPciEvent,
             .Virtio => |*dev| try dev.handle_event(ctx, io),
+            else => @panic("todo"),
         }
     }
 
@@ -287,6 +293,7 @@ pub const PciDevice = union(enum) {
         switch (self.*) {
             .Brigde => {},
             .Virtio => |*device| device.deinit(alloc, io),
+            .Zgpu => |device| device.deinit(alloc),
         }
     }
 
@@ -294,6 +301,7 @@ pub const PciDevice = union(enum) {
         return switch (self.*) {
             .Brigde => |*bridge| bridge.pci_core(),
             .Virtio => |*device| device.pci_core(),
+            .Zgpu => |device| device.pci_core(),
         };
     }
 

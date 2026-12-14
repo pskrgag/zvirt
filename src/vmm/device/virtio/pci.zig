@@ -140,7 +140,7 @@ fn VirtioPci(comptime Device: type) type {
 
             try pci.init_msix(device.max_queues() + 1, alloc);
 
-            const bar: u8 = try pci.allocate_bar(.{
+            const bar: u8 = try pci.allocate_bar(4096, .{
                 .context = self,
                 .read_fn = mmio_read,
                 .write_fn = mmio_write,

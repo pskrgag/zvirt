@@ -1,15 +1,22 @@
 #!/bin/bash
 
+set -euo pipefail
+
 buildScript="initrd.sh"
 buildDir=`pwd`/build
 scriptDir=`dirname "$(realpath $0)"`
-set -euo pipefail
+overlayDir=${scriptDir}/overlay
+appsDir=${scriptDir}/apps
 
-mkdir -p ${scriptDir}/overlay
+mkdir -p ${overlayDir}
 
 if [ $# -ne 0 ]; then
-    cp $@ ${scriptDir}/overlay
+    cp $@ ${overlayDir}
 fi
+
+for file in ${appsDir}/*; do
+    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig` -O Debug
+done
 
 docker run \
     -it --rm \

@@ -94,7 +94,7 @@ pub const Msix = struct {
         if (max_irqs > MAX_IRQS)
             return error.InvalidNumberOfIrqs;
 
-        const bar: u8 = try pci.allocate_bar(.{
+        const bar: u8 = try pci.allocate_bar(4096, .{
             .context = self,
             .read_fn = mmio_read,
             .write_fn = mmio_write,

@@ -38,6 +38,7 @@ var config = struct {
     smp: []const u8 = "",
     enable_pci: bool = false,
     stat: bool = false,
+    gpu: bool = false,
     snapshot: []const u8 = "",
     log_level: []const u8 = @tagName(std.log.Level.info),
     io: ?std.Io = null,
@@ -106,6 +107,10 @@ pub fn main(init: std.process.Init) !void {
                 .long_name = "snapshot",
                 .help = "Restore from snapshot",
                 .value_ref = runner.mkRef(&config.snapshot),
+            }, .{
+                .long_name = "gpu",
+                .help = "Enable GPU",
+                .value_ref = runner.mkRef(&config.gpu),
             }, .{
                 .long_name = "log-level",
                 .help = "Global log level: err, warn, info, debug (default: " ++ @tagName(std.log.default_level) ++ ")",
@@ -287,6 +292,7 @@ fn run() !void {
                 .block_device = if (b) |block| .{ .path = block.path, .async = block.async } else .{},
                 .network = if (net) |n| .{ .mac = n.mac, .iface = n.iface } else null,
                 .pci = config.enable_pci,
+                .gpu = if (config.gpu) .{} else null,
             },
             .cmdline = config.cmdline,
             .smp = smp,

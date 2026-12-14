@@ -64,6 +64,9 @@ pub const DeviceConfig = struct {
         mac: utils.Mac,
         iface: []const u8,
     } = null,
+
+    // GPU
+    gpu: ?struct {} = null,
 };
 
 pub const VmConfig = struct {

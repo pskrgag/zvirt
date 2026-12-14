@@ -36,9 +36,10 @@ pub const Command = packed struct(u16) {
 };
 
 pub const PciClass = enum(u8) {
-    Brigde = 0x6,
     Storage = 0x1,
     Nic = 0x2,
+    Display = 0x3,
+    Brigde = 0x6,
 };
 
 pub const PciConfigSpace = struct {

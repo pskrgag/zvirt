@@ -14,6 +14,7 @@ const IrqAllocator = @import("vm.zig").IrqAllocator;
 const EventSource = @import("../../root.zig").EventSource;
 const MmioAlloc = @import("../../device/mmio_alloc.zig").MmioAlloc;
 const Device = @import("../../device/root.zig").Device;
+const Zgpu = @import("../../device/zgpu.zig").ZGpu;
 
 const io_bus_struct = @import("io_bus.zig");
 const mmio_bus_struct = @import("mmio_bus.zig");
@@ -35,12 +36,15 @@ pub fn lookup_device(self: *Self, name: []const u8) ?Device {
 
     if (self.io_bus.pci_bus()) |bus| {
         for (bus.devices) |slot| {
-            const virtio = switch (slot orelse continue) {
+            const dev = switch (slot orelse continue) {
                 .Brigde => continue,
-                .Virtio => |dev| dev,
-            };
-            const dev = switch (virtio) {
-                inline else => |transport| transport.device.device(),
+                .Virtio => |dev| switch (dev) {
+                    inline else => |transport| transport.device.device(),
+                },
+                .Zgpu => |dev| blk: {
+                    var d = dev;
+                    break :blk d.device();
+                },
             };
 
             if (std.mem.eql(u8, dev.name, name))
@@ -292,5 +296,26 @@ pub fn setup_devices(
 
             try pci_dev.register_events(vm, 2);
         }
+    }
+
+    if (config.gpu) |_| {
+        if (config.pci == false)
+            @panic("Gpu only works with PCI");
+
+        var g = try Zgpu.new(self.io_bus.pci_bus().?, vm, alloc, io);
+
+        const pci_dev = self.io_bus.attach_pci_device(PciDevice{ .Zgpu = g }, 3) catch |err| {
+            g.deinit(alloc);
+            return err;
+        };
+
+        const bars = pci_dev.num_bars();
+
+        for (0..bars) |i| {
+            if (pci_dev.bar_mmio(i)) |bar|
+                try self.mmio_bus.register_range(bar.base, bar.size, "PCI BAR gpu", bar.dev);
+        }
+
+        try pci_dev.register_events(vm, 3);
     }
 }
