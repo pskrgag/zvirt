@@ -15,7 +15,7 @@ if [ $# -ne 0 ]; then
 fi
 
 for file in ${appsDir}/*; do
-    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig` -O Debug
+    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig` -O ReleaseFast
 done
 
 docker run \

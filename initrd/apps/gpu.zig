@@ -2,6 +2,29 @@ const posix = std.posix;
 const std = @import("std");
 const Dir = std.Io.Dir;
 
+fn draw_cicle_at(
+    fb: []volatile u32,
+    x: usize,
+    y: usize,
+    r: usize,
+    heigth: usize,
+    width: usize,
+    stride: usize,
+) void {
+    for (0..heigth) |j| {
+        for (0..width) |i| {
+            const dx = @as(isize, @bitCast(i)) - @as(isize, @bitCast(x));
+            const dy = @as(isize, @bitCast(j)) - @as(isize, @bitCast(y));
+
+            if (dx * dx + dy * dy <= r * r) {
+                fb[j * stride + i] = @intCast(0xFF0000);
+            } else {
+                fb[j * stride + i] = @intCast(0xFFFFFF);
+            }
+        }
+    }
+}
+
 pub fn main() !void {
     const io = std.Io.Threaded.global_single_threaded.io();
 
@@ -41,12 +64,25 @@ pub fn main() !void {
     const heigth = regs[2];
     const stride = regs[3] / @sizeOf(u32);
 
-    for (0..heigth) |j| {
-        for (0..width) |i| {
-            const red = 256 * i / width;
-            const green = 256 * j / heigth;
+    const r = 100;
+    const speed = 7;
 
-            fb[j * stride  + i] = @intCast(red << 16 | green << 8 | 0x00);
-        }
+    var dx: isize = -speed;
+    var dy: isize = -speed;
+    var x: usize = width / 2;
+    var y: usize = heigth / 2;
+
+    while (true) {
+        draw_cicle_at(fb, x, y, 100, heigth, width, stride);
+        try io.sleep(.fromMilliseconds(16), .awake);
+
+        if (x <= r or x + r >= width)
+            dx = -dx;
+
+        if (y <= r or y + r >= heigth)
+            dy = -dy;
+
+        x +%= @bitCast(dx);
+        y +%= @bitCast(dy);
     }
 }
