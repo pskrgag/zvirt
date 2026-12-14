@@ -1146,3 +1146,55 @@ test "Snapshot running linux (UP)" {
     try vm.stop_sync(io);
     thread.join();
 }
+
+test "zGPU init fini" {
+    _ = try kvm_system.get();
+
+    const io = std.testing.io;
+    const allocator = std.testing.allocator;
+
+    try test_utils.mmap.init(allocator);
+    defer test_utils.mmap.deinit() catch @panic("mmap leaked");
+
+    const fds = try test_utils.FdLeakDetector.snapshot(io);
+    defer fds.check_leak(io) catch @panic("fd leaked");
+
+    const binary_bytes = try std.Io.Dir.cwd().readFileAlloc(
+        io,
+        "test_bins/bzImage",
+        allocator,
+        .unlimited,
+    );
+    defer allocator.free(binary_bytes);
+    const initrd_bytes = try std.Io.Dir.cwd().readFileAlloc(
+        io,
+        "test_bins/initrd.img",
+        allocator,
+        .unlimited,
+    );
+    defer allocator.free(initrd_bytes);
+
+    const vm = try Vm.new(.{
+        .ram_size = 512 << 20,
+        .binary = binary_bytes,
+        .initramfs = initrd_bytes,
+        .device_config = .{
+            .pci = true,
+            .gpu = .{},
+        },
+        .worker_threads = 1,
+    }, io, allocator);
+    defer vm.deinit(allocator, io);
+
+    var consoles = try VmConsoles.new(true, io);
+    defer consoles.deinit();
+
+    try consoles.attach(vm, 0, null, allocator);
+    const thread = try std.Thread.spawn(.{}, vm_run_thread, .{ vm, allocator, io });
+
+    try consoles.login();
+    try consoles.write("reboot\n");
+
+    try vm.stop_sync(io);
+    thread.join();
+}
