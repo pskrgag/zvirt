@@ -205,8 +205,10 @@ pub fn build(b: *std.Build) void {
             .{ .name = "kvm", .module = test_kvm_mod },
             .{ .name = "utils", .module = test_utils_mod },
             .{ .name = "test_utils", .module = test_helpers_mod },
+            .{ .name = "sdl", .module = sdl },
         },
     });
+    test_vmm_mod.linkSystemLibrary("SDL2", .{});
     const test_mod = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
