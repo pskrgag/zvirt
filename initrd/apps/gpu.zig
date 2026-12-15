@@ -2,7 +2,18 @@ const posix = std.posix;
 const std = @import("std");
 const Dir = std.Io.Dir;
 
+const Bar0 = extern struct {
+    version: u32 = 1,
+    width: u32,
+    heigth: u32,
+    stride: u32,
+    fb_size: u32,
+    display_fb: u32,
+    request_fb: u32,
+};
+
 fn draw_cicle_at(
+    io: std.Io,
     fb: []volatile u32,
     x: usize,
     y: usize,
@@ -10,7 +21,7 @@ fn draw_cicle_at(
     heigth: usize,
     width: usize,
     stride: usize,
-) void {
+) !void {
     for (0..heigth) |j| {
         for (0..width) |i| {
             const dx = @as(isize, @bitCast(i)) - @as(isize, @bitCast(x));
@@ -21,6 +32,9 @@ fn draw_cicle_at(
             } else {
                 fb[j * stride + i] = @intCast(0xFFFFFF);
             }
+
+            if (i == heigth / 2 and j == width / 2)
+                try io.sleep(.fromMilliseconds(5), .awake);
         }
     }
 }
@@ -28,7 +42,9 @@ fn draw_cicle_at(
 pub fn main() !void {
     const io = std.Io.Threaded.global_single_threaded.io();
 
-    const bar0 = try Dir.cwd().openFile(io, "/sys/bus/pci/devices/0000:00:03.0/resource0", .{});
+    const bar0 = try Dir.cwd().openFile(io, "/sys/bus/pci/devices/0000:00:03.0/resource0", .{
+        .mode = .read_write,
+    });
     defer bar0.close(io);
 
     const bar1 = try Dir.cwd().openFile(io, "/sys/bus/pci/devices/0000:00:03.0/resource1", .{
@@ -42,7 +58,7 @@ pub fn main() !void {
     const bar0_map = try posix.mmap(
         null,
         bar0_stat.size,
-        .{ .READ = true },
+        .{ .READ = true, .WRITE = true },
         .{ .TYPE = .SHARED },
         bar0.handle,
         0,
@@ -57,15 +73,27 @@ pub fn main() !void {
         0,
     );
 
-    const regs: []volatile u32 = std.mem.bytesAsSlice(u32, bar0_map);
-    const fb: []volatile u32 = std.mem.bytesAsSlice(u32, bar1_map);
+    const bar0_regs: *volatile Bar0 = @ptrCast(bar0_map);
+    const fb_size = bar0_regs.fb_size;
 
-    const width = regs[1];
-    const heigth = regs[2];
-    const stride = regs[3] / @sizeOf(u32);
+    if (bar1_stat.size < fb_size * 2)
+        @panic("fb is broken bro");
+
+    if (fb_size % 4 != 0)
+        @panic("gpu is broken bro");
+
+    const fb0: []volatile u32 = std.mem.bytesAsSlice(u32, bar1_map[0..fb_size]);
+    const fb1: []volatile u32 = @ptrCast(
+        @alignCast(@volatileCast(bar1_map[fb_size .. fb_size * 2])),
+    );
+    const fbs = [_][]volatile u32{ fb0, fb1 };
+
+    const width = bar0_regs.width;
+    const heigth = bar0_regs.heigth;
+    const stride = bar0_regs.stride / @sizeOf(u32);
 
     const r = 100;
-    const speed = 7;
+    const speed = 200;
 
     var dx: isize = -speed;
     var dy: isize = -speed;
@@ -73,7 +101,13 @@ pub fn main() !void {
     var y: usize = heigth / 2;
 
     while (true) {
-        draw_cicle_at(fb, x, y, 100, heigth, width, stride);
+        // Poll while gpu is drawing previous request
+        while (bar0_regs.request_fb != bar0_regs.display_fb) {}
+
+        const current = bar0_regs.display_fb;
+        const fb = fbs[current ^ 1];
+
+        try draw_cicle_at(io, fb, x, y, 100, heigth, width, stride);
         try io.sleep(.fromMilliseconds(16), .awake);
 
         if (x <= r or x + r >= width)
@@ -84,5 +118,7 @@ pub fn main() !void {
 
         x +%= @bitCast(dx);
         y +%= @bitCast(dy);
+
+        bar0_regs.request_fb = current ^ 1;
     }
 }

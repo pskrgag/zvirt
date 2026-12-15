@@ -21,12 +21,14 @@ const ZGPU_DEVICE_SUBCLASS = 0x80;
 const HEIGTH = 720;
 const WIDTH = 1280;
 
-const Bar0 = packed struct {
+const Bar0 = extern struct {
     version: u32 = 1,
     width: u32,
     heigth: u32,
     stride: u32,
     fb_size: u32,
+    display_fb: u32,
+    request_fb: u32,
 };
 
 pub const ZGpu = struct {
@@ -38,6 +40,7 @@ pub const ZGpu = struct {
     fb: []align(4096) u8,
     thread: std.Thread,
     stop: StopFlag,
+    lock: std.Io.Mutex,
 
     const Self = @This();
 
@@ -72,11 +75,15 @@ pub const ZGpu = struct {
             .heigth = HEIGTH,
             .stride = WIDTH * 4,
             .fb_size = WIDTH * HEIGTH * 4,
+            .display_fb = 0,
+            .request_fb = 0,
         };
+
+        const fb_size = try std.math.ceilPowerOfTwo(usize, self.bar0.fb_size * 2);
 
         self.fb = try mmap.mmap(
             null,
-            try std.math.ceilPowerOfTwo(usize, self.bar0.fb_size),
+            fb_size,
             .{ .READ = true, .WRITE = true },
             .{ .TYPE = .PRIVATE, .ANONYMOUS = true },
             -1,
@@ -84,9 +91,10 @@ pub const ZGpu = struct {
         );
         errdefer mmap.munmap(self.fb);
 
-        _ = try self.pci.allocate_bar(vm, self.bar0.fb_size, .{ .Ram = self.fb }, alloc);
+        _ = try self.pci.allocate_bar(vm, fb_size, .{ .Ram = self.fb }, alloc);
 
         self.stop = .init(false);
+        self.lock = .init;
 
         // NOTE: SDL allocates per-thread rendering context, so we have to initialize everything on
         // a thread that will draw.
@@ -98,6 +106,20 @@ pub const ZGpu = struct {
 
         try startup.result;
         return self;
+    }
+
+    fn get_fb(self: *Self, io: std.Io) ![]u8 {
+        try self.lock.lock(io);
+        defer self.lock.unlock(io);
+
+        const request = self.bar0.request_fb;
+        self.bar0.display_fb = request;
+
+        return switch (request) {
+            0 => self.fb[0..self.bar0.fb_size],
+            1 => self.fb[self.bar0.fb_size .. self.bar0.fb_size * 2],
+            else => @panic("Invalid fb"),
+        };
     }
 
     fn init_sdl(self: *Self) !void {
@@ -158,9 +180,11 @@ pub const ZGpu = struct {
 
         while (!self.stop.load(.monotonic)) {
             var event: sdl.SDL_Event = undefined;
+
             while (sdl.SDL_PollEvent(&event) != 0) {}
 
-            _ = sdl.SDL_UpdateTexture(self.texture, null, self.fb.ptr, WIDTH * 4);
+            const fb = try self.get_fb(io);
+            _ = sdl.SDL_UpdateTexture(self.texture, null, fb.ptr, WIDTH * 4);
             _ = sdl.SDL_RenderClear(self.renderer);
             _ = sdl.SDL_RenderCopy(self.renderer, self.texture, null, null);
             sdl.SDL_RenderPresent(self.renderer);
@@ -169,18 +193,47 @@ pub const ZGpu = struct {
         }
     }
 
-    fn read_bar0(s: *anyopaque, offset: usize, data: []u8, _: std.Io) anyerror!void {
+    fn read_bar0(s: *anyopaque, offset: usize, data: []u8, io: std.Io) anyerror!void {
         const self: *Self = @ptrCast(@alignCast(s));
         const can_read = @min(@sizeOf(Bar0) -| offset, data.len);
 
-        @memcpy(data[0..can_read], std.mem.asBytes(&self.bar0)[offset .. offset + can_read]);
+        {
+            try self.lock.lock(io);
+            defer self.lock.unlock(io);
+
+            @memcpy(data[0..can_read], std.mem.asBytes(&self.bar0)[offset .. offset + can_read]);
+        }
 
         if (can_read != data.len)
             @memset(data[can_read..], 0);
     }
 
-    fn write_bar0(_: *anyopaque, _: usize, _: []const u8, _: std.Io) anyerror!void {
-        // Bar0 is readonly
+    fn write_bar0(s: *anyopaque, offset: usize, data: []const u8, io: std.Io) anyerror!void {
+        const self: *Self = @ptrCast(@alignCast(s));
+        const offset_request_fb = @offsetOf(Bar0, "request_fb");
+        const old = self.bar0.request_fb;
+
+        if (data.len > 4)
+            return;
+
+        std.debug.print("{} {} {}\n", .{ offset, offset_request_fb, data.len });
+
+        if (offset < offset_request_fb or offset >= offset_request_fb + @sizeOf(u32))
+            return;
+
+        // TODO: unaligned access must be handled on upper levels like in qemu
+        if (offset % data.len != 0)
+            return error.Unaligned;
+
+        try self.lock.lock(io);
+        defer self.lock.unlock(io);
+
+        // So the write is aligned and inside the field. We can simply copy the data
+        @memcpy(std.mem.asBytes(&self.bar0)[offset .. offset + data.len], data);
+
+        // Fix up wrong fb index
+        if (self.bar0.request_fb > 1)
+            self.bar0.request_fb = old;
     }
 
     pub fn pci_core(self: *Self) *PciDeviceCore {

@@ -26,4 +26,4 @@ docker run \
     alpine:latest \
     /container/${buildScript}
 
-rm -r ${scriptDir}/overlay
+# rm -r ${scriptDir}/overlay
