@@ -56,7 +56,9 @@ pub const Vm = struct {
     }
 
     pub fn create_pit(self: *const Self) !void {
-        const config = c.kvm_pit_config{};
+        const config = c.kvm_pit_config{
+            .flags = c.KVM_PIT_SPEAKER_DUMMY,
+        };
 
         _ = try ioctl(self.fd, c.KVM_CREATE_PIT2, @intFromPtr(&config));
     }
