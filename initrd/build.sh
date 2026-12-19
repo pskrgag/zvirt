@@ -5,25 +5,28 @@ set -euo pipefail
 buildScript="initrd.sh"
 buildDir=`pwd`/build
 scriptDir=`dirname "$(realpath $0)"`
-overlayDir=${scriptDir}/overlay
+moduleDir=${scriptDir}/build/zgpu_driver
 appsDir=${scriptDir}/apps
 
-mkdir -p ${overlayDir}
+mkdir -p "${moduleDir}"
+overlayDir=$(mktemp -d "${scriptDir}/build/overlay.XXXXXXXX")
+trap 'rm -r -- "$overlayDir"' EXIT
 
 if [ $# -ne 0 ]; then
     cp $@ ${overlayDir}
 fi
 
 for file in ${appsDir}/*; do
-    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig` -O ReleaseFast
+    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig`
 done
+
+make -C "${scriptDir}/../zgpu_driver" MO="${moduleDir}" -j10
+cp "${moduleDir}/zgpu.ko" "${overlayDir}/"
 
 docker run \
     -it --rm \
     -v${buildDir}:/build \
     -v${scriptDir}/container/:/container:ro \
-    -v${scriptDir}/overlay:/overlay:ro \
+    -v"${overlayDir}:/overlay:ro" \
     alpine:latest \
     /container/${buildScript}
-
-# rm -r ${scriptDir}/overlay
