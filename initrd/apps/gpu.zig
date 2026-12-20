@@ -2,15 +2,23 @@ const posix = std.posix;
 const std = @import("std");
 const Dir = std.Io.Dir;
 
-const Bar0 = extern struct {
-    version: u32 = 1,
-    width: u32,
-    heigth: u32,
-    stride: u32,
-    fb_size: u32,
-    display_fb: u32,
-    request_fb: u32,
+const linux = std.os.linux;
+
+const Get = enum(u32) {
+    width = linux.IOCTL.IOR('|', 0x82, u32),
+    height = linux.IOCTL.IOR('|', 0x83, u32),
+    stride = linux.IOCTL.IOR('|', 0x84, u32),
+    fb_size = linux.IOCTL.IOR('|', 0x85, u32),
+    display_fb = linux.IOCTL.IOR('|', 0x86, u32),
+    request_fb = linux.IOCTL.IOR('|', 0x87, u32),
 };
+
+fn get(fd: posix.fd_t, cmd: Get) !u32 {
+    var value: u32 = undefined;
+    if (linux.ioctl(fd, @intFromEnum(cmd), @intFromPtr(&value)) != 0)
+        return error.IoctlFailed;
+    return value;
+}
 
 fn draw_cicle_at(
     io: std.Io,
@@ -42,41 +50,27 @@ fn draw_cicle_at(
 pub fn main() !void {
     const io = std.Io.Threaded.global_single_threaded.io();
 
-    const bar0 = try Dir.cwd().openFile(io, "/sys/bus/pci/devices/0000:00:03.0/resource0", .{
-        .mode = .read_write,
-    });
-    defer bar0.close(io);
+    const gpu = try Dir.cwd().openFile(io, "/dev/zgpu0", .{ .mode = .read_write });
+    defer gpu.close(io);
 
-    const bar1 = try Dir.cwd().openFile(io, "/sys/bus/pci/devices/0000:00:03.0/resource1", .{
-        .mode = .read_write,
-    });
-    defer bar1.close(io);
-
-    const bar0_stat = try bar0.stat(io);
-    const bar1_stat = try bar1.stat(io);
-
-    const bar0_map = try posix.mmap(
-        null,
-        bar0_stat.size,
-        .{ .READ = true, .WRITE = true },
-        .{ .TYPE = .SHARED },
-        bar0.handle,
-        0,
-    );
+    const fd = gpu.handle;
+    const width = try get(fd, .width);
+    const heigth = try get(fd, .height);
+    const stride_bytes = try get(fd, .stride);
+    const stride = stride_bytes / @sizeOf(u32);
+    const fb_size = stride_bytes * heigth;
+    const bar_size = try get(fd, .fb_size);
 
     const bar1_map = try posix.mmap(
         null,
-        bar1_stat.size,
+        bar_size,
         .{ .READ = true, .WRITE = true },
         .{ .TYPE = .SHARED },
-        bar1.handle,
+        fd,
         0,
     );
 
-    const bar0_regs: *volatile Bar0 = @ptrCast(bar0_map);
-    const fb_size = bar0_regs.fb_size;
-
-    if (bar1_stat.size < fb_size * 2)
+    if (bar_size < fb_size * 2)
         @panic("fb is broken bro");
 
     if (fb_size % 4 != 0)
@@ -88,12 +82,8 @@ pub fn main() !void {
     );
     const fbs = [_][]volatile u32{ fb0, fb1 };
 
-    const width = bar0_regs.width;
-    const heigth = bar0_regs.heigth;
-    const stride = bar0_regs.stride / @sizeOf(u32);
-
     const r = 100;
-    const speed = 200;
+    const speed = 50;
 
     var dx: isize = -speed;
     var dy: isize = -speed;
@@ -102,9 +92,9 @@ pub fn main() !void {
 
     while (true) {
         // Poll while gpu is drawing previous request
-        while (bar0_regs.request_fb != bar0_regs.display_fb) {}
+        while (try get(fd, .request_fb) != try get(fd, .display_fb)) {}
 
-        const current = bar0_regs.display_fb;
+        const current = try get(fd, .display_fb);
         const fb = fbs[current ^ 1];
 
         try draw_cicle_at(io, fb, x, y, 100, heigth, width, stride);
@@ -119,6 +109,8 @@ pub fn main() !void {
         x +%= @bitCast(dx);
         y +%= @bitCast(dy);
 
-        bar0_regs.request_fb = current ^ 1;
+        const next = current ^ 1;
+        if (linux.ioctl(fd, linux.IOCTL.IOW('|', 0x88, u32), @intFromPtr(&next)) != 0)
+            return error.IoctlFailed;
     }
 }
