@@ -93,6 +93,9 @@ pub const ZGpu = struct {
 
         _ = try self.pci.allocate_bar(vm, fb_size, .{ .Ram = self.fb }, alloc);
 
+        // This allocates BAR, so must be the last.
+        try self.pci.init_msix(vm, 1, alloc);
+
         self.stop = .init(false);
         self.lock = .init;
 
@@ -113,7 +116,11 @@ pub const ZGpu = struct {
         defer self.lock.unlock(io);
 
         const request = self.bar0.request_fb;
-        self.bar0.display_fb = request;
+
+        if (self.bar0.request_fb != self.bar0.display_fb) {
+            self.bar0.display_fb = self.bar0.request_fb;
+            try self.pci.signal_vector(0, io);
+        }
 
         return switch (request) {
             0 => self.fb[0..self.bar0.fb_size],
@@ -215,8 +222,6 @@ pub const ZGpu = struct {
 
         if (data.len > 4)
             return;
-
-        std.debug.print("{} {} {}\n", .{ offset, offset_request_fb, data.len });
 
         if (offset < offset_request_fb or offset >= offset_request_fb + @sizeOf(u32))
             return;

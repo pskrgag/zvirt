@@ -11,17 +11,19 @@ const Get = enum(u32) {
     fb_size = linux.IOCTL.IOR('|', 0x85, u32),
     display_fb = linux.IOCTL.IOR('|', 0x86, u32),
     request_fb = linux.IOCTL.IOR('|', 0x87, u32),
+    present_fb = linux.IOCTL.IOR('|', 0x88, u32),
 };
 
 fn get(fd: posix.fd_t, cmd: Get) !u32 {
     var value: u32 = undefined;
+
     if (linux.ioctl(fd, @intFromEnum(cmd), @intFromPtr(&value)) != 0)
         return error.IoctlFailed;
+
     return value;
 }
 
 fn draw_cicle_at(
-    io: std.Io,
     fb: []volatile u32,
     x: usize,
     y: usize,
@@ -40,9 +42,6 @@ fn draw_cicle_at(
             } else {
                 fb[j * stride + i] = @intCast(0xFFFFFF);
             }
-
-            if (i == heigth / 2 and j == width / 2)
-                try io.sleep(.fromMilliseconds(5), .awake);
         }
     }
 }
@@ -70,8 +69,9 @@ pub fn main() !void {
         0,
     );
 
-    if (bar_size < fb_size * 2)
+    if (bar_size < fb_size * 2) {
         @panic("fb is broken bro");
+    }
 
     if (fb_size % 4 != 0)
         @panic("gpu is broken bro");
@@ -91,14 +91,10 @@ pub fn main() !void {
     var y: usize = heigth / 2;
 
     while (true) {
-        // Poll while gpu is drawing previous request
-        while (try get(fd, .request_fb) != try get(fd, .display_fb)) {}
-
         const current = try get(fd, .display_fb);
         const fb = fbs[current ^ 1];
 
-        try draw_cicle_at(io, fb, x, y, 100, heigth, width, stride);
-        try io.sleep(.fromMilliseconds(16), .awake);
+        try draw_cicle_at(fb, x, y, 100, heigth, width, stride);
 
         if (x <= r or x + r >= width)
             dx = -dx;
@@ -110,6 +106,7 @@ pub fn main() !void {
         y +%= @bitCast(dy);
 
         const next = current ^ 1;
+
         if (linux.ioctl(fd, linux.IOCTL.IOW('|', 0x88, u32), @intFromPtr(&next)) != 0)
             return error.IoctlFailed;
     }

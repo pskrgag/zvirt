@@ -24,7 +24,7 @@ const ZGPU_GET_STRIDE: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x84);
 const ZGPU_GET_FB_SIZE: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x85);
 const ZGPU_GET_DISPLAY_FB: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x86);
 const ZGPU_GET_REQUEST_FB: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x87);
-const ZGPU_REQUEST_FB: u32 = _IOW::<u32>(ZGPU_MAGIC, 0x88);
+const ZGPU_PRESENT_FB: u32 = _IOW::<u32>(ZGPU_MAGIC, 0x88);
 
 #[vtable]
 impl MiscDevice for ZgpuMisc {
@@ -41,19 +41,28 @@ impl MiscDevice for ZgpuMisc {
         arg: usize,
     ) -> Result<isize> {
         let user = UserSlice::new(UserPtr::from_addr(arg), _IOC_SIZE(cmd));
-        if cmd == ZGPU_REQUEST_FB {
-            let index = user.reader().read::<u32>()?;
+        let (mut reader, mut writer) = user.reader_writer();
+
+        let value = if cmd == ZGPU_PRESENT_FB {
+            let index = reader.read::<u32>()?;
 
             if index > 1 {
                 return Err(EINVAL);
             }
 
             let bar = device.bar0.try_access().ok_or(ENODEV)?;
-            bar.write(regs::REQUEST_FB, regs::REQUEST_FB::from_raw(index));
-            return Ok(0);
-        }
+            let disp = bar.read(regs::DISPLAY_FB).into_raw();
 
-        let value = {
+            if disp == index {
+                return Ok(0);
+            }
+
+            bar.write(regs::REQUEST_FB, regs::REQUEST_FB::from_raw(index));
+            drop(bar);
+
+            device.completeion.wait();
+            index ^ 1
+        } else {
             let bar = device.bar0.try_access().ok_or(ENODEV)?;
 
             match cmd {
@@ -68,7 +77,7 @@ impl MiscDevice for ZgpuMisc {
             }
         };
 
-        user.writer().write(&value)?;
+        writer.write(&value)?;
         Ok(0)
     }
 

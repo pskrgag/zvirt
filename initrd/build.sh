@@ -17,7 +17,7 @@ if [ $# -ne 0 ]; then
 fi
 
 for file in ${appsDir}/*; do
-    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig`
+    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig` -O ReleaseFast
 done
 
 make -C "${scriptDir}/../zgpu_driver" MO="${moduleDir}" -j10

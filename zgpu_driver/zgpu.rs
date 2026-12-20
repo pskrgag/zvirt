@@ -5,12 +5,14 @@ use kernel::bindings;
 use kernel::device::Core;
 use kernel::io::*;
 use kernel::miscdevice::{MiscDeviceOptions, MiscDeviceRegistration};
-use kernel::pci;
+use kernel::pci::IrqVectorRegistration;
+use kernel::pci::{self, IrqType};
 use kernel::prelude::*;
 use kernel::sync::Arc;
 
 const ZGPU_VENDOR: pci::Vendor = unsafe { core::mem::transmute(0xCAFEu16) };
 
+mod completion;
 mod misc;
 
 kernel::module_pci_driver! {
@@ -61,19 +63,40 @@ type Bar0<'bound> = pci::Bar<'bound, { regs::END }>;
 
 struct Zgpu;
 
+struct ZgpuIrq {
+    shared: Arc<ZgpuShared>,
+}
+
+#[pin_data]
 struct ZgpuShared {
     bar0: pci::DevresBar<{ regs::END }>,
     fb_start: u64,
     fb_size: u64,
+
+    #[pin]
+    completeion: completion::Completion,
 }
 
 #[pin_data]
-struct ZgpuDriverData {
+struct ZgpuDriverData<'a> {
     #[pin]
     _misc: MiscDeviceRegistration<misc::ZgpuMisc>,
+
+    #[pin]
+    irq: kernel::irq::ThreadedRegistration<'a, ZgpuIrq>,
+
+    #[pin]
+    vectors: IrqVectorRegistration<'a>,
 }
 
-impl ZgpuDriverData {
+impl kernel::irq::ThreadedHandler for ZgpuIrq {
+    fn handle_threaded(&self) -> kernel::irq::IrqReturn {
+        self.shared.completeion.complete();
+        kernel::irq::IrqReturn::Handled
+    }
+}
+
+impl ZgpuDriverData<'_> {
     fn setup(pdev: &pci::Device<Core<'_>>) -> Result<Arc<ZgpuShared>> {
         pdev.enable_device_mem()?;
 
@@ -91,14 +114,15 @@ impl ZgpuDriverData {
             return Err(ENODEV);
         }
 
-        Ok(Arc::new(
-            ZgpuShared {
+        Arc::pin_init(
+            try_pin_init!(ZgpuShared {
                 bar0: bar0.into_devres()?,
                 fb_start: pdev.resource_start(1)?,
                 fb_size: pdev.resource_len(1)?,
-            },
+                completeion <- completion::Completion::new(),
+            }),
             GFP_KERNEL,
-        )?)
+        )
     }
 
     fn testdev(bar: &Bar0<'_>) -> Result<()> {
@@ -121,7 +145,7 @@ kernel::pci_device_table!(
 
 impl pci::Driver for Zgpu {
     type IdInfo = ();
-    type Data<'bound> = ZgpuDriverData;
+    type Data<'bound> = ZgpuDriverData<'bound>;
 
     const ID_TABLE: pci::IdTable<Self::IdInfo> = &PCI_TABLE;
 
@@ -132,14 +156,36 @@ impl pci::Driver for Zgpu {
         pr_info!("zgpu probe\n");
 
         let opts = MiscDeviceOptions { name: c"zgpu0" };
-        try_pin_init!(ZgpuDriverData {
-            _misc <- {
-                let shared = ZgpuDriverData::setup(pdev)?;
 
-                // SAFETY: PCI core drops this pinned registration on unbind.
-                // Open files retain only the shared state.
-                unsafe { MiscDeviceRegistration::register(opts, Ok(misc::ZgpuMisc { shared })) }
-            },
+        pdev.set_master();
+
+        pin_init::pin_init_scope(move || {
+            let shared = ZgpuDriverData::setup(pdev)?;
+
+            Ok(try_pin_init!(ZgpuDriverData {
+                _misc <- {
+                    // SAFETY: PCI core drops this pinned registration on unbind.
+                    // Open files retain only the shared state.
+                    unsafe { MiscDeviceRegistration::register(opts, Ok(misc::ZgpuMisc { shared: shared.clone() })) }
+                },
+                vectors <- {
+                    pdev.alloc_irq_vectors(1, 1, IrqType::MsiX.into())?
+                },
+                irq <- {
+                    let vectors = unsafe {
+                        &*core::ptr::from_ref(vectors.as_ref().get_ref())
+                    };
+
+                    unsafe {
+                        kernel::irq::ThreadedRegistration::new(
+                            vectors.index(0)?.into(),
+                            kernel::irq::Flags::TRIGGER_NONE,
+                            c"zgpu",
+                            Ok(ZgpuIrq { shared }),
+                        )
+                    }
+                }
+            }))
         })
     }
 
