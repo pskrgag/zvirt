@@ -535,7 +535,7 @@ test "vCPU handles unknown exit reason gracefully" {
 
         // use panic=default. In such case kernel will try to use BIOS reset vector, which is
         // unmapped. This access will lead to KVM_INTERNALL_ERROR. VMM must handle it gracefully.
-        .cmdline = "panic=default pci=off",
+        .cmdline = "panic=default pci=off console=ttyS0",
     }, io, allocator);
     defer vm.deinit(allocator, io);
 
@@ -587,7 +587,7 @@ test "linux reaches console" {
     try consoles.attach(vm, 0, null, allocator);
 
     const thread = try std.Thread.spawn(.{}, vm_run_thread, .{ vm, allocator, io });
-    try consoles.wait_for("login");
+    try consoles.wait_for("# ");
 
     // Stop the vm
     try vm.stop_sync(io);
@@ -932,7 +932,7 @@ test "SMP works" {
         .ram_size = 1 << 30,
         .binary = binary_bytes,
         .initramfs = initrd_bytes,
-        .cmdline = "panic=default pci=off",
+        .cmdline = "panic=default pci=off console=ttyS0",
         .smp = 16,
     }, io, allocator);
     defer vm.deinit(allocator, io);
@@ -1111,7 +1111,7 @@ test "Snapshot running linux (UP)" {
             .ram_size = 512 << 20,
             .binary = binary_bytes,
             .initramfs = initrd_bytes,
-            .cmdline = "panic=default pci=off",
+            .cmdline = "panic=default pci=off console=ttyS0",
             .smp = 1,
         }, io, allocator);
         defer vm.deinit(allocator, io);
