@@ -53,6 +53,8 @@ initrds:
         echo "Built zig-out/initrds/$name.img"
     done
 
+    bash -x initrd/build.sh
+
 tap:
 	sudo ip tuntap add dev net0 mode tap user "$USER" multi_queue
 	sudo ip addr add 192.168.100.1/24 dev net0

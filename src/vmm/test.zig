@@ -123,11 +123,6 @@ const VmConsoles = struct {
     }
 
     fn login(self: *const VmConsoles) !void {
-        // Login discards input after <enter>, so send credentials lock-step.
-        try self.wait_for("login");
-        try self.write("root\n");
-        try self.wait_for("Password:");
-        try self.write("root\n");
         try self.wait_for("# ");
     }
 };
@@ -430,7 +425,7 @@ fn wait_for_output(
     const io = std.testing.io;
 
     const deadline = std.Io.Clock.awake.now(io).addDuration(
-        std.Io.Duration.fromSeconds(10),
+        std.Io.Duration.fromSeconds(5),
     );
 
     var buffer: [128 * 1024]u8 = undefined;
@@ -472,7 +467,7 @@ test "linux login and reboot" {
     defer allocator.free(binary_bytes);
     const initrd_bytes = try std.Io.Dir.cwd().readFileAlloc(
         io,
-        "test_bins/initrd.img",
+        "build/initrd.img",
         allocator,
         .unlimited,
     );
@@ -490,11 +485,15 @@ test "linux login and reboot" {
 
     try consoles.attach(vm, 0, null, allocator);
 
+    errdefer {
+        dump_whole_file(&consoles.uart_output) catch {};
+    }
+
     const thread = try std.Thread.spawn(.{}, vm_run_thread, .{ vm, allocator, io });
 
     // Login discards all input data after <enter>. So we need to push data lock-step.
     try consoles.login();
-    try consoles.write("reboot\n");
+    try consoles.write("reboot -f\n");
 
     thread.join();
 }
@@ -520,7 +519,7 @@ test "vCPU handles unknown exit reason gracefully" {
     defer allocator.free(binary_bytes);
     const initrd_bytes = try std.Io.Dir.cwd().readFileAlloc(
         io,
-        "test_bins/initrd.img",
+        "build/initrd.img",
         allocator,
         .unlimited,
     );
@@ -544,7 +543,7 @@ test "vCPU handles unknown exit reason gracefully" {
 
     const thread = try std.Thread.spawn(.{}, vm_run_thread, .{ vm, allocator, io });
     try consoles.login();
-    try consoles.write("reboot\n");
+    try consoles.write("reboot -f\n");
     thread.join();
 }
 
@@ -569,7 +568,7 @@ test "linux reaches console" {
     defer allocator.free(binary_bytes);
     const initrd_bytes = try std.Io.Dir.cwd().readFileAlloc(
         io,
-        "test_bins/initrd.img",
+        "build/initrd.img",
         allocator,
         .unlimited,
     );
@@ -813,7 +812,7 @@ fn test_virtio_net(smp: u8, pci: bool) !void {
     defer allocator.free(binary_bytes);
     const initrd_bytes = try std.Io.Dir.cwd().readFileAlloc(
         io,
-        "test_bins/initrd.img",
+        "build/initrd.img",
         allocator,
         .unlimited,
     );
@@ -920,7 +919,7 @@ test "SMP works" {
     defer allocator.free(binary_bytes);
     const initrd_bytes = try std.Io.Dir.cwd().readFileAlloc(
         io,
-        "test_bins/initrd.img",
+        "build/initrd.img",
         allocator,
         .unlimited,
     );
@@ -1098,7 +1097,7 @@ test "Snapshot running linux (UP)" {
     defer allocator.free(binary_bytes);
     const initrd_bytes = try std.Io.Dir.cwd().readFileAlloc(
         io,
-        "test_bins/initrd.img",
+        "build/initrd.img",
         allocator,
         .unlimited,
     );
@@ -1168,7 +1167,7 @@ test "zGPU init fini" {
     defer allocator.free(binary_bytes);
     const initrd_bytes = try std.Io.Dir.cwd().readFileAlloc(
         io,
-        "test_bins/initrd.img",
+        "build/initrd.img",
         allocator,
         .unlimited,
     );
@@ -1193,7 +1192,7 @@ test "zGPU init fini" {
     const thread = try std.Thread.spawn(.{}, vm_run_thread, .{ vm, allocator, io });
 
     try consoles.login();
-    try consoles.write("reboot\n");
+    try consoles.write("reboot -f\n");
 
     try vm.stop_sync(io);
     thread.join();

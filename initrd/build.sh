@@ -8,7 +8,7 @@ scriptDir=`dirname "$(realpath $0)"`
 moduleDir=${scriptDir}/build/zgpu_driver
 appsDir=${scriptDir}/apps
 
-mkdir -p "${moduleDir}"
+mkdir -p "${scriptDir}/build"
 overlayDir=$(mktemp -d "${scriptDir}/build/overlay.XXXXXXXX")
 trap 'rm -r -- "$overlayDir"' EXIT
 
@@ -17,14 +17,17 @@ if [ $# -ne 0 ]; then
 fi
 
 for file in ${appsDir}/*; do
-    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig` -O ReleaseFast
+    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig`
 done
 
-make -C "${scriptDir}/../zgpu_driver" MO="${moduleDir}" -j10
-cp "${moduleDir}/zgpu.ko" "${overlayDir}/"
+if [[ ${BUILD_ZGPU_DRIVER:-1} != 0 ]]; then
+    mkdir -p "${moduleDir}"
+    make -C "${scriptDir}/../zgpu_driver" MO="${moduleDir}" -j10
+    cp "${moduleDir}/zgpu.ko" "${overlayDir}/"
+fi
 
 docker run \
-    -it --rm \
+    --rm \
     -v${buildDir}:/build \
     -v${scriptDir}/container/:/container:ro \
     -v"${overlayDir}:/overlay:ro" \
