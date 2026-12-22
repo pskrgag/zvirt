@@ -3,3 +3,4 @@ zig-out
 build
 zig-pkg
 zgpu_driver/rust-project.json
+/test_initfs/*/init
