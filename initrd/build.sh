@@ -17,7 +17,7 @@ if [ $# -ne 0 ]; then
 fi
 
 for file in ${appsDir}/*; do
-    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig`
+    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig` -O ReleaseFast
 done
 
 if [[ ${BUILD_ZGPU_DRIVER:-1} != 0 ]]; then
