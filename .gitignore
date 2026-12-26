@@ -4,3 +4,7 @@ build
 zig-pkg
 zgpu_driver/rust-project.json
 /test_initfs/*/init
+/sd.img
+/test.bin
+/snapshot.zig
+/perf.data*

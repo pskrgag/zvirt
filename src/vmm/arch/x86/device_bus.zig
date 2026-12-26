@@ -14,7 +14,7 @@ const IrqAllocator = @import("vm.zig").IrqAllocator;
 const EventSource = @import("../../root.zig").EventSource;
 const MmioAlloc = @import("../../device/mmio_alloc.zig").MmioAlloc;
 const Device = @import("../../device/root.zig").Device;
-const Zgpu = @import("../../device/zgpu.zig").ZGpu;
+const Zgpu = @import("../../device/zgpu/zgpu.zig").ZGpu;
 
 const io_bus_struct = @import("io_bus.zig");
 const mmio_bus_struct = @import("mmio_bus.zig");

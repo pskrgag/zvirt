@@ -58,7 +58,7 @@ pub fn memory_layout(ram_size: usize) MemoryLayout {
             MemorySlot{ .start = BOOT_ACPI_ADDR, .length = 0x2000, .kind = .Acpi },
             MemorySlot{ .start = 0x000A0000, .length = 0x00060000, .kind = .Reserved },
             MemorySlot{ .start = HIGH_RAM_BEGIN, .length = ram_size, .kind = .Ram },
-            MemorySlot{ .start = HIGH_RAM_BEGIN + ram_size, .length = 1 << 30, .kind = .Reserved },
+            MemorySlot{ .start = HIGH_RAM_BEGIN + ram_size, .length = 10 << 30, .kind = .Reserved },
         },
         .ram_size = ram_size,
     };

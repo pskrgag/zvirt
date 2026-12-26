@@ -17,14 +17,40 @@ pub(super) struct ZgpuMisc {
 }
 
 const ZGPU_MAGIC: u32 = b'|' as u32;
-const ZGPU_GET_VERSION: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x81);
-const ZGPU_GET_WIDTH: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x82);
-const ZGPU_GET_HEIGHT: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x83);
-const ZGPU_GET_STRIDE: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x84);
-const ZGPU_GET_FB_SIZE: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x85);
-const ZGPU_GET_DISPLAY_FB: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x86);
-const ZGPU_GET_REQUEST_FB: u32 = _IOR::<u32>(ZGPU_MAGIC, 0x87);
-const ZGPU_PRESENT_FB: u32 = _IOW::<u32>(ZGPU_MAGIC, 0x88);
+
+#[repr(u32)]
+enum ZgpuCommands {
+    GetVersion = _IOR::<u32>(ZGPU_MAGIC, 0x81),
+    GetWidth = _IOR::<u32>(ZGPU_MAGIC, 0x82),
+    GetHeight = _IOR::<u32>(ZGPU_MAGIC, 0x83),
+    GetStride = _IOR::<u32>(ZGPU_MAGIC, 0x84),
+    GetVramSize = _IOR::<u64>(ZGPU_MAGIC, 0x85),
+    GetStatus = _IOR::<u64>(ZGPU_MAGIC, 0x86),
+    SetQueueTail = _IOW::<u64>(ZGPU_MAGIC, 0x87),
+    SetRingStart = _IOW::<u64>(ZGPU_MAGIC, 0x88),
+    SetRingSize = _IOW::<u64>(ZGPU_MAGIC, 0x89),
+    SetQueueEnable = _IOW::<u32>(ZGPU_MAGIC, 0x8a),
+}
+
+impl TryFrom<u32> for ZgpuCommands {
+    type Error = kernel::error::Error;
+
+    fn try_from(cmd: u32) -> Result<Self> {
+        match cmd {
+            n if n == Self::GetVersion as u32 => Ok(Self::GetVersion),
+            n if n == Self::GetWidth as u32 => Ok(Self::GetWidth),
+            n if n == Self::GetHeight as u32 => Ok(Self::GetHeight),
+            n if n == Self::GetStride as u32 => Ok(Self::GetStride),
+            n if n == Self::SetQueueTail as u32 => Ok(Self::SetQueueTail),
+            n if n == Self::SetRingStart as u32 => Ok(Self::SetRingStart),
+            n if n == Self::SetRingSize as u32 => Ok(Self::SetRingSize),
+            n if n == Self::GetVramSize as u32 => Ok(Self::GetVramSize),
+            n if n == Self::GetStatus as u32 => Ok(Self::GetStatus),
+            n if n == Self::SetQueueEnable as u32 => Ok(Self::SetQueueEnable),
+            _ => Err(ENOTTY),
+        }
+    }
+}
 
 #[vtable]
 impl MiscDevice for ZgpuMisc {
@@ -42,39 +68,60 @@ impl MiscDevice for ZgpuMisc {
     ) -> Result<isize> {
         let user = UserSlice::new(UserPtr::from_addr(arg), _IOC_SIZE(cmd));
         let (mut reader, mut writer) = user.reader_writer();
+        let bar = device.bar0.try_access().ok_or(ENODEV)?;
 
-        let value = if cmd == ZGPU_PRESENT_FB {
-            let index = reader.read::<u32>()?;
+        let value = match cmd.try_into()? {
+            ZgpuCommands::GetVersion => bar.read(regs::VERSION).into_raw(),
+            ZgpuCommands::GetWidth => bar.read(regs::WIDTH).into_raw(),
+            ZgpuCommands::GetHeight => bar.read(regs::HEIGHT).into_raw(),
+            ZgpuCommands::GetStride => bar.read(regs::STRIDE).into_raw(),
+            ZgpuCommands::GetStatus => {
+                let status = u64::from(bar.read(regs::STATUS).into_raw());
+                drop(bar);
 
-            if index > 1 {
-                return Err(EINVAL);
-            }
-
-            let bar = device.bar0.try_access().ok_or(ENODEV)?;
-            let disp = bar.read(regs::DISPLAY_FB).into_raw();
-
-            if disp == index {
+                writer.write(&status)?;
                 return Ok(0);
             }
+            ZgpuCommands::SetQueueEnable => {
+                let enable = reader.read::<u32>()?;
 
-            bar.write(regs::REQUEST_FB, regs::REQUEST_FB::from_raw(index));
-            drop(bar);
+                if enable > 1 {
+                    return Err(EINVAL);
+                }
 
-            device.completeion.wait();
-            index ^ 1
-        } else {
-            let bar = device.bar0.try_access().ok_or(ENODEV)?;
-
-            match cmd {
-                ZGPU_GET_VERSION => bar.read(regs::VERSION).into_raw(),
-                ZGPU_GET_WIDTH => bar.read(regs::WIDTH).into_raw(),
-                ZGPU_GET_HEIGHT => bar.read(regs::HEIGHT).into_raw(),
-                ZGPU_GET_STRIDE => bar.read(regs::STRIDE).into_raw(),
-                ZGPU_GET_FB_SIZE => device.fb_size as _,
-                ZGPU_GET_DISPLAY_FB => bar.read(regs::DISPLAY_FB).into_raw(),
-                ZGPU_GET_REQUEST_FB => bar.read(regs::REQUEST_FB).into_raw(),
-                _ => return Err(ENOTTY),
+                bar.write(regs::QUEUE_ENABLE, regs::QUEUE_ENABLE::from_raw(enable));
+                return Ok(0);
             }
+            ZgpuCommands::SetRingSize => {
+                bar.try_write(
+                    regs::RING_SIZE,
+                    regs::RING_SIZE::from_raw(reader.read::<u64>()?),
+                )?;
+
+                return Ok(0);
+            }
+            ZgpuCommands::SetRingStart => {
+                bar.try_write(
+                    regs::RING_START,
+                    regs::RING_START::from_raw(reader.read::<u64>()?),
+                )?;
+
+                return Ok(0);
+            }
+            ZgpuCommands::SetQueueTail => {
+                bar.try_write(
+                    regs::RING_TAIL,
+                    regs::RING_TAIL::from_raw(reader.read::<u64>()?),
+                )?;
+
+                return Ok(0);
+            },
+            ZgpuCommands::GetVramSize => {
+                let size = device.vram_size;
+
+                writer.write(&size)?;
+                return Ok(0);
+            },
         };
 
         writer.write(&value)?;
@@ -84,12 +131,12 @@ impl MiscDevice for ZgpuMisc {
     fn mmap(device: ArcBorrow<'_, ZgpuShared>, _file: &File, vma: &VmaNew) -> Result {
         vma.set_dontcopy();
 
-        // set WC for BAR1
+        // set WC for VRAM
         unsafe {
             let vma = vma.as_ptr();
 
             (*vma).vm_page_prot = bindings::pgprot_writecombine((*vma).vm_page_prot);
-            let res = bindings::vm_iomap_memory(vma, device.fb_start, device.fb_size as _);
+            let res = bindings::vm_iomap_memory(vma, device.vram_start, device.vram_size as _);
 
             if res < 0 {
                 return Err(ENOTTY);

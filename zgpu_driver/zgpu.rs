@@ -24,7 +24,7 @@ kernel::module_pci_driver! {
 }
 
 mod regs {
-    pub(super) const END: usize = 0x1c;
+    pub(super) const END: usize = 0x34;
 
     kernel::register! {
         base: kernel::io::Region<END>;
@@ -45,16 +45,28 @@ mod regs {
             31:0 stride;
         }
 
-        pub(super) FB_SIZE(u32) @ 0x10 {
-            31:0 fb_size;
-        }
-
-        pub(super) DISPLAY_FB(u32) @ 0x14 {
+        pub(super) DISPLAY_FB(u32) @ 0x10 {
             31:0 display_fb;
         }
 
-        pub(super) REQUEST_FB(u32) @ 0x18 {
-            0:0 request_fb;
+        pub(super) STATUS(u32) @ 0x14 {
+            31:0 status;
+        }
+
+        pub(super) RING_TAIL(u64) @ 0x18 {
+            63:0 ring_tail;
+        }
+
+        pub(super) RING_START(u64) @ 0x20 {
+            63:0 ring_start;
+        }
+
+        pub(super) RING_SIZE(u64) @ 0x28 {
+            63:0 ring_size;
+        }
+
+        pub(super) QUEUE_ENABLE(u32) @ 0x30 {
+            0:0 enabled;
         }
     }
 }
@@ -70,8 +82,8 @@ struct ZgpuIrq {
 #[pin_data]
 struct ZgpuShared {
     bar0: pci::DevresBar<{ regs::END }>,
-    fb_start: u64,
-    fb_size: u64,
+    vram_start: u64,
+    vram_size: u64,
 
     #[pin]
     completeion: completion::Completion,
@@ -117,8 +129,8 @@ impl ZgpuDriverData<'_> {
         Arc::pin_init(
             try_pin_init!(ZgpuShared {
                 bar0: bar0.into_devres()?,
-                fb_start: pdev.resource_start(1)?,
-                fb_size: pdev.resource_len(1)?,
+                vram_start: pdev.resource_start(1)?,
+                vram_size: pdev.resource_len(1)?,
                 completeion <- completion::Completion::new(),
             }),
             GFP_KERNEL,

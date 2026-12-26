@@ -16,7 +16,7 @@ const msix = @import("msix.zig");
 const Vm = @import("../../root.zig").Vm;
 const MemorySlot = @import("../../arch/root.zig").layout.MemorySlot;
 const SerializableList = @import("../../snapshot/vector.zig").SerializableList;
-const ZGpu = @import("../zgpu.zig").ZGpu;
+const ZGpu = @import("../zgpu/zgpu.zig").ZGpu;
 
 pub const PciBridge = @import("bridge.zig").PciBridge;
 const MAX_DEVICES = 32;

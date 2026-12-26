@@ -16,8 +16,13 @@ if [ $# -ne 0 ]; then
     cp $@ ${overlayDir}
 fi
 
-for file in ${appsDir}/*; do
-    zig build-exe ${file} -fsingle-threaded -femit-bin=${overlayDir}/`basename $file .zig` -O ReleaseFast
+for file in "${appsDir}"/*.zig; do
+    app=$(basename "$file" .zig)
+    args=("$file")
+    if [[ $app == gpu_queue ]]; then
+        args=(--dep commands "-Mroot=$file" "-Mcommands=${scriptDir}/../src/vmm/device/zgpu/commands.zig")
+    fi
+    zig build-exe -fsingle-threaded "${args[@]}" -femit-bin="${overlayDir}/$app"
 done
 
 if [[ ${BUILD_ZGPU_DRIVER:-1} != 0 ]]; then
